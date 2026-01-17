@@ -5,30 +5,12 @@
 
 use crate::errors::{Result, SdkError};
 use crate::types::{ClaudeAgentOptions, StreamingEvent, StreamError};
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
-
-/// Log to GUI display file
-fn gui_log(level: &str, msg: &str) {
-    let path = r"X:\dev\claude-agent-sdk-rs\kalic.log";
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
-        use std::time::SystemTime;
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
-        let secs = now.as_secs() % 86400;
-        let h = (secs / 3600 + 11) % 24; // UTC to EST-ish
-        let m = (secs % 3600) / 60;
-        let s = secs % 60;
-        let _ = writeln!(f, "[{:02}:{:02}:{:02}] [{}] {}", h, m, s, level, msg);
-    }
-}
 
 /// Default maximum buffer size (1MB).
 const DEFAULT_MAX_BUFFER_SIZE: usize = 1024 * 1024;
@@ -291,11 +273,6 @@ impl SubprocessTransport {
         // Passing prompts via stdin avoids shell escaping issues
         cmd.args(["--input-format", "stream-json"]);
 
-        // Log the prompt for GUI visibility
-        if let PromptInput::Single(prompt) = &self.prompt {
-            gui_log("PROMPT", &format!(">>> {}", prompt));
-        }
-
         // Working directory
         if let Some(cwd) = &self.options.cwd {
             cmd.current_dir(cwd);
@@ -545,28 +522,7 @@ impl Transport for SubprocessTransport {
     }
 
     async fn read_message(&mut self) -> Result<Option<serde_json::Value>> {
-        let value = self.read_message_internal().await?;
-
-        // Log assistant text responses to GUI
-        if let Some(ref v) = value {
-            if let Some(msg_type) = v.get("type").and_then(|t| t.as_str()) {
-                if msg_type == "assistant" {
-                    if let Some(content) = v.get("message").and_then(|m| m.get("content")).and_then(|c| c.as_array()) {
-                        for block in content {
-                            if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
-                                gui_log("RESPONSE", text);
-                            }
-                        }
-                    }
-                } else if msg_type == "result" {
-                    if let Some(cost) = v.get("cost_usd").and_then(|c| c.as_f64()) {
-                        gui_log("INFO", &format!("Cost: ${:.4}", cost));
-                    }
-                }
-            }
-        }
-
-        Ok(value)
+        self.read_message_internal().await
     }
 
     async fn close(&mut self) -> Result<()> {
